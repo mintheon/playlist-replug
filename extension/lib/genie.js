@@ -35,13 +35,28 @@ async function fetchSongsViaTab(genieUrl) {
     const results = await chrome.scripting.executeScript({
       target: { tabId },
       world: 'MAIN',
-      func: () => {
-        const rows = document.querySelectorAll('tr.list');
-        return Array.from(rows).flatMap(row => {
+      func: async () => {
+        const parseRows = doc => Array.from(doc.querySelectorAll('tr.list')).flatMap(row => {
           const title  = row.querySelector('.title.ellipsis')?.textContent?.trim();
           const artist = row.querySelector('.artist.ellipsis')?.textContent?.trim();
           return title && artist ? [{ title, artist }] : [];
         });
+        const keyOf = s => `${s.title}|${s.artist}`;
+
+        // 한 페이지에 최대 500곡이라 pg 파라미터로 다음 페이지를 이어서 가져옴 (최대 1000곡)
+        const songs = parseRows(document);
+        let prevFirst = songs[0] && keyOf(songs[0]);
+        for (let pg = 2; pg <= 10 && songs.length; pg++) {
+          const url = new URL(location.href);
+          url.searchParams.set('pg', pg);
+          const html = await (await fetch(url, { credentials: 'include' })).text();
+          const pageSongs = parseRows(new DOMParser().parseFromString(html, 'text/html'));
+          // 빈 페이지이거나, pg가 무시되어 같은 페이지가 반복되면 중단
+          if (!pageSongs.length || keyOf(pageSongs[0]) === prevFirst) break;
+          prevFirst = keyOf(pageSongs[0]);
+          songs.push(...pageSongs);
+        }
+        return songs;
       },
     });
     return results[0]?.result || [];
